@@ -45,9 +45,11 @@ class DiscreteSlider(QtWidgets.QSlider):
         font.setPointSize(self.__font_size)
         fm = QtGui.QFontMetrics(font)
 
-        max_label_width = max(fm.horizontalAdvance(str(val)) for val in self._values)
+        widths = [fm.horizontalAdvance(self._label(i)) for i in range(len(values))]
         spacing = 5  # Add some spacing between ticks
-        self.setMinimumWidth(len(self._values) * (max_label_width + spacing))
+        # labels are centred on evenly spaced ticks: neighbours share the gap
+        pitch = max((a + b) / 2 for a, b in zip(widths, widths[1:], strict=False))
+        self.setMinimumWidth(round(len(values) * (pitch + spacing)))
 
         self.setMinimumHeight(60)
 
@@ -58,6 +60,10 @@ class DiscreteSlider(QtWidgets.QSlider):
         # Optionally, you could make it snap to ticks:
         self.setSingleStep(1)
         self.setPageStep(1)
+
+    def _label(self, i: int) -> str:
+        # the minimum exposure is converted from us or s (e.g. 0.038999999999999996)
+        return f'{self._values[i]:.3f}' if i == 0 else f'{self._values[i]:g}'
 
     def valueFromIndex(self):
         '''
@@ -93,12 +99,10 @@ class DiscreteSlider(QtWidgets.QSlider):
         fm = QtGui.QFontMetrics(painter.font())
 
         # For each discrete value
-        for i, label in enumerate(self._values):
+        for i in range(len(self._values)):
             # Tell the style we want geometry for sliderPosition = i
             option.sliderPosition = i
-
-            if i == 0:
-                label = f'{label:.3f}'  # Format the first label with 2 decimal places
+            label = self._label(i)
 
             # Get the handle rect for that position
             handle_rect = self.style().subControlRect(
@@ -157,6 +161,7 @@ class CameraShortcutsWidget(QtWidgets.QWidget):
     acquisitionStart = Signal()
     acquisitionStop = Signal()
     adjustName = Signal(str)
+    autoNameChanged = Signal()
     adjustROI = Signal(float, bool, bool)
     tileWindows = Signal(int)
     closeAllWindows = Signal()
@@ -263,6 +268,21 @@ class CameraShortcutsWidget(QtWidgets.QWidget):
         )
 
         experiment_name_btns.addWidget(self.add_exposure_button)
+
+        self.add_lasers_button = QtWidgets.QPushButton('+ Lasers')
+        self.add_lasers_button.setToolTip(
+            'Add the lasers that are on (same mode on the laser and the relay) '
+            'with their current or power, e.g. 488_40mA; replaces older laser tags'
+        )
+        self.add_lasers_button.clicked.connect(lambda: self.adjustName.emit('lasers'))
+        experiment_name_btns.addWidget(self.add_lasers_button)
+
+        self.auto_name_button = QtWidgets.QCheckBox('Auto')
+        self.auto_name_button.setToolTip(
+            'Keep the exposure and the lasers that are on in the name'
+        )
+        self.auto_name_button.clicked.connect(self.autoNameChanged.emit)
+        experiment_name_btns.addWidget(self.auto_name_button)
 
         # buttons
         acq_layout = QtWidgets.QHBoxLayout()
@@ -452,6 +472,10 @@ class CameraShortcutsWidget(QtWidgets.QWidget):
         if mode in self.display_modes:
             index = self.display_modes.index(mode)
             self.display_mode_combo.setCurrentIndex(index)
+
+    def set_auto_name(self, value):
+        '''Set the auto name checkbox to the given value'''
+        self.auto_name_button.setChecked(value)
 
     def set_save_data(self, value):
         '''Set the save data checkbox to the given value'''

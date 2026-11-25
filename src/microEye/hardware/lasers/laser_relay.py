@@ -182,6 +182,7 @@ class LaserRelay:
                 )
 
             self.__port.write(config.encode('utf-8'))
+            self.__port.flush()  # now, not when the event loop runs again
             self.__last = config
             logger.info(str(self.__port.readAll(), encoding='utf-8'))
         except Exception as e:

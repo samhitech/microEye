@@ -38,6 +38,37 @@ class StageView(Tree):
         self._stage = weakref.ref(stage)
 
         super().__init__(parent=parent)
+        self._ask_before_moving_all_axes()
+
+    def _ask_before_moving_all_axes(self):
+        '''
+        Let the buttons that move every axis ask first. Protocols activate the
+        parameters themselves, not the buttons, so they are never held up.
+        '''
+        for stage_param in (
+            StageParams.HOME,
+            StageParams.CENTER,
+            StageParams.CALIBRATE,
+        ):
+            param = self.get_param(stage_param)
+            for item in param.items:
+                item.button.clicked.disconnect()
+                item.button.clicked.connect(lambda *_, p=param: self._clicked(p))
+
+    def _clicked(self, param: Parameter):
+        axes = self.stage.movable_axes()
+        if Axis.Z in axes and len(axes) > 1:
+            answers = QtWidgets.QMessageBox.StandardButton
+            reply = QtWidgets.QMessageBox.question(
+                self,
+                f'{param.name()} Stage',
+                f'{param.name()} moves {", ".join(map(str, axes))}. Continue?',
+                answers.Yes | answers.No,
+                answers.No,
+            )
+            if reply != answers.Yes:
+                return
+        param.activate()
 
     def __str__(self):
         return f'Stage View: {self.stage}'

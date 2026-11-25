@@ -36,6 +36,7 @@ from microEye.analysis.fitting.psf import stats
 from microEye.analysis.fitting.results import (
     DataColumns,
     FittingResults,
+    map_column_alias,
 )
 from microEye.analysis.fitting.results_stats import resultsStatsWidget
 from microEye.analysis.fitting.tardis import TARDIS_Widget
@@ -1403,6 +1404,13 @@ class LocalizationsView(QtWidgets.QWidget):
             'Shift Data', clicked=lambda: LocalizationProcessing.shift_data(self)
         )
         self.data_shift_btn.setToolTip('Shift the data by the specified value.')
+        self.data_mirror_btn = QtWidgets.QPushButton(
+            'Mirror', clicked=lambda: LocalizationProcessing.mirror_data(self)
+        )
+        self.data_mirror_btn.setToolTip(
+            'Mirror the data along the selected axis: X and Y about the centre '
+            'of the data, Z about 0.'
+        )
 
         data_shift_layout = create_hbox_layout(
             self.data_shift_label,
@@ -1410,6 +1418,7 @@ class LocalizationsView(QtWidgets.QWidget):
             self.data_shift_axis,
             self.data_shift_dir,
             self.data_shift_btn,
+            self.data_mirror_btn,
         )
 
         # Create stats label with HTML formatting
@@ -2326,6 +2335,21 @@ class LocalizationProcessing:
         view.render_loc()
 
     @classmethod
+    def mirror_data(cls, view: LocalizationsView):
+        '''Mirror the data along the selected axis (Z about 0, X and Y about
+        the centre of their range, so the render keeps its place).'''
+        if view.currentResults is None or len(view.currentResults) <= 0:
+            return
+
+        axis: DataColumns = view.data_shift_axis.currentData()
+        data = view.currentResults.data
+        col = data[axis]
+        data[axis] = -col if axis == DataColumns.Z else col.min() + col.max() - col
+
+        view.results_plot.clear()
+        view.render_loc()
+
+    @classmethod
     def dbscan_clustering(cls, view: LocalizationsView):
         if view.currentResults is None:
             return
@@ -2494,7 +2518,8 @@ class LocalizationIO:
             dataFrame = view.currentResults.dataFrame()
             exp_columns = []
             for col in dataFrame.columns:
-                if col in options:
+                # columns from other software are always kept
+                if col in options or map_column_alias(col) is None:
                     exp_columns.append(col)
 
             if exp_columns:

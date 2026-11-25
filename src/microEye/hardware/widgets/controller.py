@@ -209,6 +209,11 @@ class Controller(QtWidgets.QDockWidget):
         main_layout.addWidget(self.laser_group)
         main_layout.addWidget(self.laser_relay_group)
         main_layout.addStretch()
+        self._main_layout = main_layout
+
+    def add_group(self, group: QtWidgets.QGroupBox):
+        '''Add a group below the others.'''
+        self._main_layout.insertWidget(self._main_layout.count() - 1, group)
 
     def connect_signals(self):
         # XY coarse movements

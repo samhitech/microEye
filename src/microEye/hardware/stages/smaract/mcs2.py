@@ -201,8 +201,21 @@ class MCS2Stage(AbstractStage):
             channel = self._axis_map[axis]
             self._ctl_call(ctl.Stop, self.__handle, channel)
 
+    def movable_axes(self) -> tuple[Axis, ...]:
+        '''The axes with a sensor (none while closed: moves are then ignored).'''
+        if not self.is_open():
+            return ()
+
+        axes = []
+        for axis, channel in self._axis_map.items():
+            state = self._get_channel_state(channel)
+            # an unreadable axis counts as movable
+            if state is None or state & ctl.ChannelState.SENSOR_PRESENT:
+                axes.append(axis)
+        return tuple(axes)
+
     @emit_after_signal('moveFinished')
-    def home(self, is_async: bool = True):
+    def home(self, is_async: bool = True, axes: Iterable[Axis] | None = None):
         if not self.is_open():
             logger.warning('MCS2 home ignored: device not open.')
             return
@@ -211,6 +224,8 @@ class MCS2Stage(AbstractStage):
 
         def worker():
             for axis in self._axis_map:
+                if axes is not None and axis not in axes:
+                    continue
                 channel = self._axis_map[axis]
 
                 if not self._has_sensor(channel):
@@ -268,13 +283,13 @@ class MCS2Stage(AbstractStage):
         axes_to_wait = []
 
         def worker():
-            for axis in self._axis_map:
-                channel = self._axis_map[axis]
+            # axis_channel, not channel: reusing the name hid the requested
+            # channel inside worker(), so every channel was calibrated
+            for axis, axis_channel in self._axis_map.items():
+                if channel is not None and axis_channel != channel:
+                    continue  # only the requested channel
 
-                if channel is not None and channel != channel:
-                    continue
-
-                self._calibrate(channel)
+                self._calibrate(axis_channel)
                 axes_to_wait.append(axis)
 
         self.run_async(

@@ -17,6 +17,7 @@ class CamParams(Enum):
 
     ACQUISITION = 'Acquisition'
     EXPERIMENT_NAME = 'Acquisition.Experiment Name'
+    AUTO_NAME = 'Acquisition.Auto Name'
     FRAMES = 'Acquisition.Number of Frames'
     SAVE_DATA = 'Acquisition.Save Data'
     ACQ_SETTINGS = 'Acquisition Settings'
@@ -148,6 +149,13 @@ class CameraOptions(Tree):
                         'name': str(CamParams.EXPERIMENT_NAME),
                         'type': 'str',
                         'value': '001_Experiment',
+                    },
+                    {
+                        'name': str(CamParams.AUTO_NAME),
+                        'type': 'bool',
+                        'value': False,
+                        'tip': 'Keep the exposure and the lasers that are on in '
+                        'the experiment name',
                     },
                     {
                         'name': str(CamParams.FRAMES),
@@ -661,6 +669,11 @@ class CameraOptions(Tree):
             True if the save data option is set, False otherwise.
         '''
         return self.get_param_value(CamParams.SAVE_DATA)
+
+    def toggleAutoName(self):
+        param = self.get_param(CamParams.AUTO_NAME)
+        if param:
+            param.setValue(not param.value())
 
     def toggleSaveData(self):
         param = self.get_param(CamParams.SAVE_DATA)

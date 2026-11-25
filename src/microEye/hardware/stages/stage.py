@@ -452,6 +452,8 @@ class AbstractStage(ABC):
     def home(self) -> None:
         '''
         Move the stage to its home position.
+
+        A stage with both Z and X or Y also takes `axes`, to home only those.
         '''
         pass
 
@@ -529,14 +531,19 @@ class AbstractStage(ABC):
         '''
         pass
 
-    def center(self):
+    def movable_axes(self) -> tuple[Axis, ...]:
+        '''The axes a command for the whole stage (e.g. home()) would move now.'''
+        return self.axes
+
+    def center(self, axes: tuple[Axis, ...] | None = None):
         '''
-        Move the stage to its center position.
+        Move the stage, or only the given axes of it, to its center position.
         '''
         center_xyz = (
-            self._metadata.get(Axis.X, {}).get('center', 0),
-            self._metadata.get(Axis.Y, {}).get('center', 0),
-            self._metadata.get(Axis.Z, {}).get('center', 0),
+            self._metadata.get(axis, {}).get('center', 0)
+            if axes is None or axis in axes
+            else None  # not asked for: must not move (0 is a position)
+            for axis in (Axis.X, Axis.Y, Axis.Z)
         )
         self.move_absolute(*center_xyz)
 
@@ -854,7 +861,7 @@ class AbstractStage(ABC):
 
         return (
             Units.convert(value, from_unit, self.get_unit(axis))
-            if axis in self.axes
+            if axis in self.axes and value is not None
             else value
             for axis, value in mapping.items()
         )

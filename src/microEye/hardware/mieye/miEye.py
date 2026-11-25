@@ -19,6 +19,7 @@ from microEye.hardware.widgets import (
     Controller,
     DevicesView,
 )
+from microEye.hardware.widgets.laser_presets import LaserPresetsWidget
 from microEye.hardware.widgets.slides import SlideWidget
 from microEye.qt import (
     QT_API,
@@ -205,6 +206,9 @@ class miEye_module(QMainWindow):
             DeviceManager.instance().set_laser_enabled_by_wavelength
         )
 
+        self.laser_presets = LaserPresetsWidget(self.device_manager.laser_presets)
+        self.controller.add_group(self.laser_presets)
+
         FocusStabilizer.instance().focusStabilizationToggled.connect(
             self.controller.set_stabilizer_lock
         )
@@ -220,9 +224,15 @@ class miEye_module(QMainWindow):
             | QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetMovable
         )
         self.slidesWidget = SlideWidget()
-        self.slidesDock.setWidget(self.slidesWidget)
+        content = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.slidesWidget.toolbar)
+        layout.addWidget(self.slidesWidget)
+        self.slidesDock.setWidget(content)
 
         self.updateGUI.connect(self.slidesWidget.update_position)
+        self.slidesWidget.imaging_state = self.device_manager.imaging_state
 
         self.addDockWidget(
             Qt.DockWidgetArea.RightDockWidgetArea, self.slidesDock, DOCKS.SLIDES
@@ -599,6 +609,13 @@ class miEye_module(QMainWindow):
             DeviceManager.instance()._fetch_laser_states()
         )
 
+        self.laser_presets.refresh()
+
+        if not self.acquisition_manager._scanning:  # a z-stack stays in one folder
+            for cams in CameraManager.CAMERAS.values():
+                for cam in cams:
+                    cam['Panel'].update_name()
+
         for tab_index in range(self.stagesWidget.count()):
             stage_widget = self.stagesWidget.widget(tab_index)
             if hasattr(stage_widget, '_update_gui') and callable(
@@ -652,6 +669,7 @@ def generateConfig(mieye: miEye_module):
     }
 
     config['slides_config'] = mieye.slidesWidget.get_config()
+    config['laser_presets'] = mieye.device_manager.laser_presets.items
 
     for _, (key, widget) in enumerate(mieye.dock_widgets.items()):
         if isinstance(widget, QtWidgets.QDockWidget):
@@ -722,6 +740,8 @@ def loadConfig(mieye: miEye_module, auto_connect=True):
 
     if 'slides_config' in config:
         mieye.slidesWidget.load_config(config['slides_config'])
+    if 'laser_presets' in config:
+        mieye.device_manager.laser_presets.load(config['laser_presets'])
 
     logger.info('Config.json file loaded!')
 

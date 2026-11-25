@@ -507,14 +507,16 @@ class ClustersScatter:
                 crlb_x.append(result.crlb_x)
                 crlb_y.append(result.crlb_y)
 
+            # tables without CRLBs: no weights for any (plain means)
+            has_crlb = all(c is not None for c in crlb_x + crlb_y)
             return cls.superimposed(
                 x=np.concatenate(x),
                 y=np.concatenate(y),
                 z=np.concatenate(z) if is_z else None,
                 intensity=np.concatenate(intensity),
                 labels=np.concatenate(labels),
-                crlb_x=np.concatenate(crlb_x),
-                crlb_y=np.concatenate(crlb_y),
+                crlb_x=np.concatenate(crlb_x) if has_crlb else None,
+                crlb_y=np.concatenate(crlb_y) if has_crlb else None,
                 **kwargs,
             )
         except Exception:

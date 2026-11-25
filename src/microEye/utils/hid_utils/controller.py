@@ -55,8 +55,6 @@ class hidController(Tree):
         '''Initialize the HID controller widget.'''
         super().__init__(parent=parent)
 
-        self.refresh_list()
-
         self.hid_device = None
 
         self.last_btn = None
@@ -68,6 +66,8 @@ class hidController(Tree):
         self.timer.setInterval(1)
         self.timer.timeout.connect(self.recurring_timer)
         self.timer.start()
+
+        self.refresh_list()
 
     def create_parameters(self):
         '''

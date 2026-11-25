@@ -110,6 +110,7 @@ class io_single_laser(QtCore.QObject):
         )
 
         self._lock = threading.Lock()  # Add this line
+        self.sent_power: float | None = None  # the last one sent, mW
 
     def isOpen(self) -> bool:
         '''
@@ -365,6 +366,8 @@ class io_single_laser(QtCore.QObject):
                 raise ValueError(f'Power must be between 0 and {self.Max_Power}')
 
             res = self.SendCommand(io_single_laser.P_SET + f'{value:.2f}'.encode())
+            if '<ERR' not in res:
+                self.sent_power = value
 
             return '<ACK>' in res
 

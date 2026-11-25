@@ -85,11 +85,12 @@ class StageManager(QtCore.QObject):
         z: Optional[float] = None,
         **kwargs,
     ):
+        # None: an XYZ stage must not move its other axes (0 is a position)
         if z is not None and self.z_stage() is not None:
-            args = self.z_stage().convert_units(0, 0, z, kwargs.get('unit'))
+            args = self.z_stage().convert_units(None, None, z, kwargs.get('unit'))
             self.z_stage().move_absolute(*args, **kwargs)
         if (x is not None or y is not None) and self.xy_stage() is not None:
-            args = self.xy_stage().convert_units(x, y, 0, kwargs.get('unit'))
+            args = self.xy_stage().convert_units(x, y, None, kwargs.get('unit'))
             self.xy_stage().move_absolute(*args, **kwargs)
 
     def move_relative(self, x: float = 0, y: float = 0, z: float = 0, **kwargs):
@@ -100,17 +101,26 @@ class StageManager(QtCore.QObject):
             args = self.xy_stage().convert_units(x, y, 0, kwargs.get('unit'))
             self.xy_stage().move_relative(*args, **kwargs)
 
+    @staticmethod
+    def _only(stage: AbstractStage, axes: tuple[Axis, ...]) -> dict:
+        '''Arguments limiting a command to `axes` (none if it has no others).'''
+        return {'axes': axes} if set(stage.axes) - set(axes) else {}
+
     def home(self, axis: Axis):
         if axis == Axis.Z and self.z_stage() is not None:
-            self.z_stage().home()
+            stage = self.z_stage()
+            stage.home(**self._only(stage, (Axis.Z,)))
         elif axis in (Axis.X, Axis.Y) and self.xy_stage() is not None:
-            self.xy_stage().home()
+            stage = self.xy_stage()
+            stage.home(**self._only(stage, (Axis.X, Axis.Y)))
 
     def center(self, axis: Axis):
         if axis == Axis.Z and self.z_stage() is not None:
-            self.z_stage().center()
+            stage = self.z_stage()
+            stage.center(**self._only(stage, (Axis.Z,)))
         elif axis in (Axis.X, Axis.Y) and self.xy_stage() is not None:
-            self.xy_stage().center()
+            stage = self.xy_stage()
+            stage.center(**self._only(stage, (Axis.X, Axis.Y)))
 
     def stop(self, axis: Axis):
         if axis == Axis.Z and self.z_stage() is not None:

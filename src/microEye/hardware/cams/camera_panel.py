@@ -14,6 +14,7 @@ from microEye.analysis.tools.roi_selectors import (
     convert_pos_size_to_rois,
     convert_rois_to_pos_size,
 )
+from microEye.hardware.cams import naming
 from microEye.hardware.cams.camera_options import CameraOptions, CamParams
 from microEye.hardware.cams.jobs import AcquisitionJob
 from microEye.hardware.cams.line_profiler import LineProfiler
@@ -165,6 +166,10 @@ class Camera_Panel(QtWidgets.QGroupBox):
             )
         )
 
+        auto_name = self.camera_options.get_param(CamParams.AUTO_NAME)
+        auto_name.setOpts(visible=not self.mini)
+        auto_name.sigValueChanged.connect(lambda: self.update_name(now=True))
+
         self.save_dir_layout = QtWidgets.QHBoxLayout()
 
         self.camera_options.set_param_value(CamParams.SAVE_DIRECTORY, self._directory)
@@ -217,22 +222,7 @@ class Camera_Panel(QtWidgets.QGroupBox):
             name: str = self.camera_options.get_param_value(CamParams.EXPERIMENT_NAME)
 
             if mode == 'exposure':
-                match = re.search(
-                    r'(\d+)(?:_ms|ms)', name
-                )  # find any number of format '000_ms' or '00ms'
-
-                unit = getattr(self._cam, 'exposure_unit', 'ms')
-                exposure = self._cam.getExposure()
-                if unit == 's':
-                    exposure *= 1000
-                elif unit == 'us':
-                    exposure /= 1000
-
-                if match:
-                    # update the exposure time in the name
-                    name = name.replace(match.group(0), f'{exposure:03.0f}_ms')
-                else:
-                    name = f'{name}_{exposure:03.0f}_ms'
+                name = naming.with_exposure(name, self._shown_exposure_ms())
 
             elif mode == 'index':
                 # only from the start of the name
@@ -265,6 +255,14 @@ class Camera_Panel(QtWidgets.QGroupBox):
                     ):
                         index += 1
                     name = f'{index:03d}_{name}'
+            elif mode == 'lasers':
+                # imported here: the device manager imports this module
+                from microEye.hardware.mieye.devices_manager import DeviceManager
+
+                tags = DeviceManager.instance().laser_name_tags()
+                if not tags:
+                    logger.info('No laser is on in both the laser and the relay.')
+                name = naming.with_lasers(name, tags)
 
             self.camera_options.set_param_value(CamParams.EXPERIMENT_NAME, name)
 
@@ -287,6 +285,7 @@ class Camera_Panel(QtWidgets.QGroupBox):
         self.cam_shortcuts.acquisitionStart.connect(self.start_free_run)
         self.cam_shortcuts.acquisitionStop.connect(self.stop)
         self.cam_shortcuts.adjustName.connect(convinient_naming)
+        self.cam_shortcuts.autoNameChanged.connect(self.camera_options.toggleAutoName)
         self.cam_shortcuts.adjustROI.connect(self.roi_shortcuts)
         self.cam_shortcuts.tileWindows.connect(
             lambda idx: DisplayManager.instance().tile_displays(idx)
@@ -294,6 +293,44 @@ class Camera_Panel(QtWidgets.QGroupBox):
         self.cam_shortcuts.closeAllWindows.connect(
             lambda: DisplayManager.instance().close_all_displays()
         )
+
+    def _shown_exposure_ms(self) -> float:
+        '''The exposure shown in the panel: some cameras' own ask the device.'''
+        value = self.camera_options.get_param_value(CamParams.EXPOSURE)
+        per_ms = {'s': 1e-3, 'ms': 1, 'us': 1e3}
+        unit = getattr(self._cam, 'exposure_unit', None)
+        return value / per_ms.get(unit, self.FACTOR)
+
+    def update_name(self, now: bool = False):
+        '''
+        Keep the exposure and laser tags of the experiment name up to date (Auto
+        Name). A name being typed is left alone, also with `now`, which skips the
+        check that the field is merely open for editing.
+        '''
+        if self.mini or not self.camera_options.get_param_value(CamParams.AUTO_NAME):
+            return
+        if self._cam.acquisition:
+            return  # the name of the folder being written
+        param = self.camera_options.get_param(CamParams.EXPERIMENT_NAME)
+        name = param.value()
+        for item in param.items:
+            field = item.widget
+            if field.text() != name:
+                return  # typed but not entered yet
+            focus = QtWidgets.QApplication.focusWidget()
+            if QtWidgets.QApplication.activeWindow() is None:
+                # in another program: the field is still open when they come back
+                focus = field.window().focusWidget()
+            if focus is field and not now:
+                return
+
+        # imported here: the device manager imports this module
+        from microEye.hardware.mieye.devices_manager import DeviceManager
+
+        tags = DeviceManager.instance().laser_name_tags(quiet=True)
+        new = naming.with_tags(name, self._shown_exposure_ms(), tags)
+        if new != name:
+            self.camera_options.set_param_value(CamParams.EXPERIMENT_NAME, new)
 
     def _init_context_menu(self):
         # Create the context menu
@@ -328,22 +365,23 @@ class Camera_Panel(QtWidgets.QGroupBox):
             self.cam_shortcuts.set_display_mode(
                 self.camera_options.get_param_value(CamParams.VIEW_OPTIONS)
             )
+            self.cam_shortcuts.set_auto_name(
+                self.camera_options.get_param_value(CamParams.AUTO_NAME)
+            )
             self.cam_shortcuts.set_save_data(
                 self.camera_options.get_param_value(CamParams.SAVE_DATA)
             )
             self.cam_shortcuts.blockSignals(False)
 
-            # display menu but centered horizontally
-            menu.exec(
-                self.main_tab_view.mapToGlobal(
-                    QtCore.QPoint(
-                        self.main_tab_view.rect().left()
-                        + (self.main_tab_view.rect().width() - menu.rect().width())
-                        // 2,
-                        pos.y(),
-                    )
-                )
+            # centred over the panel, kept on the screen it opens on
+            view, size = self.main_tab_view, menu.sizeHint()
+            at = view.mapToGlobal(
+                QtCore.QPoint((view.width() - size.width()) // 2, pos.y())
             )
+            screen = QtWidgets.QApplication.screenAt(at) or view.screen()
+            area = screen.availableGeometry()
+            x = max(min(at.x(), area.right() - size.width()), area.left())
+            menu.exec(QtCore.QPoint(x, at.y()))
 
         self.camera_options.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.camera_options.customContextMenuRequested.connect(show_shortcuts)
@@ -859,6 +897,8 @@ class Camera_Panel(QtWidgets.QGroupBox):
 
     def getAcquisitionJob(self, **kwargs) -> AcquisitionJob:
         save = kwargs.get('save', self.camera_options.isSaveData)
+        if save and not self._save_prefix:  # a z-stack stays in one folder
+            self.update_name(now=True)
         self._save_path = os.path.join(
             self._directory,
             self.camera_options.get_param_value(CamParams.EXPERIMENT_NAME) + '\\',

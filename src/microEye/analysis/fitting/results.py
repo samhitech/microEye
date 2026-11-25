@@ -55,6 +55,8 @@ class DataColumns(Enum):
     CRLB_SIGMA_Y = 22
     CRLB_SIGMA_Z = 23
     CLUSTER_ID = 24
+    SQRT_CRLB_X = 25
+    SQRT_CRLB_Y = 26
 
     @classmethod
     def unique_columns(cls) -> list[str]:
@@ -273,6 +275,10 @@ ALIASES = {
     'crlb sigma z': DataColumns.CRLB_SIGMA_Z,
     'clusterid': DataColumns.CLUSTER_ID,
     'cluster id': DataColumns.CLUSTER_ID,
+    'sqrt_crlb_x': DataColumns.SQRT_CRLB_X,
+    'sqrt crlb x': DataColumns.SQRT_CRLB_X,
+    'sqrt_crlb_y': DataColumns.SQRT_CRLB_Y,
+    'sqrt crlb y': DataColumns.SQRT_CRLB_Y,
 }
 
 
@@ -354,16 +360,26 @@ class FittingResults:
         else:
             self.data[key] = np.concatenate((self.data[key], value))
 
-    def _scale_array(self, array: np.ndarray):
+    def _scale_array(self, array: np.ndarray, power: int = 1):
+        '''Pixels to nm in place: `power` 2 for CRLBs (variances, px² to nm²).'''
         if array is not None:
-            array[:, :2] *= self.pixel_size
+            factor = self.pixel_size**power
+            array[:, :2] *= factor
             if (
                 self.fitting_method == FittingMethod.MLE_2D_free_sigma
                 or self.fitting_method == FittingMethod.MLE_3D_cspline_sigma
             ):
-                array[:, 4] *= self.pixel_size
+                array[:, 4] *= factor
             elif self.fitting_method == FittingMethod.MLE_2D_elliptical_sigma:
-                array[:, 4:6] *= self.pixel_size
+                array[:, 4:6] *= factor
+
+    def variance(self, axis: str):
+        '''CRLB variance of 'x' or 'y': sqrt crlb squared (nodescopy files),
+        else crlb, else None.'''
+        root = self.data[DataColumns[f'SQRT_CRLB_{axis.upper()}']]
+        if root is not None:
+            return np.square(np.asarray(root, dtype=np.float64))
+        return self.data[DataColumns[f'CRLB_{axis.upper()}']]
 
     def get_column(self, key: DataColumns):
         if not isinstance(key, DataColumns):
@@ -392,7 +408,7 @@ class FittingResults:
 
         if self.unit == ResultsUnits.Pixel:
             self._scale_array(params)
-            self._scale_array(crlbs)
+            self._scale_array(crlbs, power=2)
 
         for idx, var in enumerate(
             [
@@ -669,11 +685,9 @@ class FittingResults:
         intensity = np.asarray(
             self.data[DataColumns.INTENSITY], dtype=np.float32
         )
-        crlb_x = np.asarray(
-            self.data[DataColumns.CRLB_X], dtype=np.float32
-        )
-        crlb_y = np.asarray(
-            self.data[DataColumns.CRLB_Y], dtype=np.float32
+        crlb_x, crlb_y = (
+            None if var is None else np.asarray(var, dtype=np.float32)
+            for var in (self.variance('x'), self.variance('y'))
         )
         crlb_z = (
             np.asarray(self.data[DataColumns.CRLB_Z], dtype=np.float32)
@@ -1247,5 +1261,8 @@ class FittingResults:
             key = map_column_alias(column)
             if key is not None:
                 fittingResults.data[key] = np.ascontiguousarray(dataFrame[column])
+            elif pd.api.types.is_numeric_dtype(dataFrame[column]):
+                # columns from other software are kept and saved back as they are
+                fittingResults.data[column] = np.ascontiguousarray(dataFrame[column])
 
         return fittingResults

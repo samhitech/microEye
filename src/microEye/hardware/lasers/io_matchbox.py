@@ -140,6 +140,7 @@ class io_combiner(QtCore.QObject):
         )
 
         self._lock = threading.Lock()  # Add this line
+        self.sent_currents: dict[int, int] = {}  # line number -> last one sent, mA
 
     def isOpen(self) -> bool:
         '''
@@ -395,6 +396,8 @@ class io_combiner(QtCore.QObject):
                 raise ValueError(f'Current must be between 0 and {self.Max[index - 1]}')
 
             res = self.SendCommand(f'Lc{index:.0f} {value:.0f}'.encode())
+            if '<ERR' not in res:
+                self.sent_currents[index] = value
 
             return '<ACK>' in res
 

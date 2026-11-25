@@ -6,14 +6,17 @@ from enum import Enum, auto
 from functools import partial
 from typing import Union
 
-from microEye.hardware.cams.camera_list import CameraList
+from microEye.hardware.cams.camera_list import CameraList, CameraManager
+from microEye.hardware.cams.camera_options import CamParams
 from microEye.hardware.cams.camera_panel import Camera_Panel
 from microEye.hardware.cams.linescan.IR_Cam import DemoLineScanner, ParallaxLineScanner
+from microEye.hardware.cams.naming import laser_tag
 
 # lasers
 from microEye.hardware.lasers.io_matchbox import CombinerLaserWidget, MB_Params
 from microEye.hardware.lasers.io_single_laser import SingleMatchBox
 from microEye.hardware.lasers.laser_relay import LaserRelayController
+from microEye.hardware.lasers.presets import LaserPresets, laser_lines
 from microEye.hardware.protocols.actions import WeakObjects
 
 # pycromanager
@@ -32,6 +35,7 @@ from microEye.hardware.widgets.focusWidget import focusWidget
 from microEye.qt import QtCore, QtWidgets, Signal
 from microEye.utils.display import DisplayManager
 from microEye.utils.hid_utils.controller import Buttons, dz_hybrid, hidController
+from microEye.utils.metadata_tree import MetaParams
 from microEye.utils.retry_exec import retry_exec
 
 
@@ -85,6 +89,7 @@ class DeviceManager(QtCore.QObject):
         if not DeviceManager._initialized:
             super().__init__()
             self.lasers: list[Union[SingleMatchBox, CombinerLaserWidget]] = []
+            self.laser_presets = LaserPresets(self)
 
             DeviceManager._initialized = True
 
@@ -323,59 +328,107 @@ class DeviceManager(QtCore.QObject):
 
         return laser_config
 
+    def _laser_settings(self) -> list[tuple[int, str, float, str]]:
+        '''(wavelength, mode, last sent power or current, unit) of every line.'''
+        return [
+            (line.wavelength, line.state, line.sent, line.unit)
+            for line in laser_lines(self.lasers)
+        ]
+
+    def imaging_state(self) -> tuple[bool, bool, tuple[float, float] | None]:
+        '''Whether a main camera runs, whether a laser is on, and the field of view
+        in µm of the running camera (else the first): ROI × pixel size, or None.'''
+        panels = [
+            item['Panel']
+            for items in CameraManager.CAMERAS.values()
+            for item in items
+            if not item['IR']
+        ]
+        running = [panel for panel in panels if panel._cam.acquisition]
+        laser_on = any(mode != 'OFF' for _, mode, _, _ in self._laser_settings())
+
+        fov = None
+        if panels:
+            panel = (running or panels)[0]
+            unit = {'NANOMETER': 1e-3, 'MICROMETER': 1.0, 'MILLIMETER': 1e3}.get(
+                panel.OME_tab.get_param_value(MetaParams.P_UNIT)
+            )
+            size = panel.OME_tab.get_param_value(MetaParams.PX_SIZE)
+            width = panel.camera_options.get_param_value(CamParams.ROI_WIDTH)
+            height = panel.camera_options.get_param_value(CamParams.ROI_HEIGHT)
+            if unit and size and width and height:
+                fov = (width * size * unit, height * size * unit)
+        return bool(running), laser_on, fov
+
+    def laser_name_tags(self, quiet: bool = False) -> list[str]:
+        '''Experiment-name tags such as '488_40mA' or '638_1_5mW' for the lasers
+        whose mode (ON, F1, F2) is the same in the relay's last sent command.'''
+        if not hasattr(self, 'laser_relay'):
+            return []
+        tags = []
+        for wavelength, state, value, unit in sorted(self._laser_settings()):
+            if wavelength <= 0 or state == 'OFF':
+                continue
+            if f'L{wavelength}{state}' in self.laser_relay.lastCommand:
+                tags.append(laser_tag(wavelength, value, unit))
+            elif not quiet:
+                logging.getLogger(__name__).info(
+                    'Laser %d nm is %s but the relay was last sent another mode.',
+                    wavelength,
+                    state,
+                )
+        return tags
+
     def set_laser_enabled_by_wavelength(self, wavelength: float, state: bool | str):
-        lasers = []
-        model = None
-        for panel in self.lasers:
+        '''One dialog: the laser of this wavelength (if several) and its state.'''
+        candidates = []  # (label, current or power, sets the state)
+        for number, panel in enumerate(self.lasers, 1):
+            name = f'{panel.Laser.Model.strip() or type(panel).__name__} #{number}'
             if isinstance(panel, SingleMatchBox):
                 if int(panel.wavelength) == wavelength:
-                    lasers.append(panel.Laser.Model)
+                    value = panel.get_param_value(MB_Params.POWER)
+                    candidates.append((
+                        f'{name}: {value:g} mW',
+                        value,
+                        partial(panel.set_param_value, MB_Params.STATE),
+                    ))
             elif isinstance(panel, CombinerLaserWidget):
                 for switch in panel._laserSwitches:
                     if int(switch.wavelength) == wavelength:
-                        lasers.append(panel.Laser.Model)
-
-        if not lasers:
+                        value = panel.get_param_value(switch.CURRENT)
+                        candidates.append((
+                            f'{name}: {value:g} mA',
+                            value,
+                            panel.get_param(switch.STATE).setValue,
+                        ))
+        if not candidates:
             return
 
-        if len(lasers) > 1:
-            model, ok = QtWidgets.QInputDialog.getItem(
-                None,
-                'Select Laser',
-                'Choose one:',
-                lasers,
-                0,
-                False,
-            )
-            if not ok:
-                return
-
-        if model is None:
-            model = lasers[0]
-
-        items = ['OFF', 'ON', 'F1', 'F2']
-        item, ok = QtWidgets.QInputDialog.getItem(
-            None,
-            f'Select {int(wavelength)} State',
-            'Choose one:',
-            items,
-            1 if state else 0,
-            False,
+        dialog = QtWidgets.QDialog()
+        dialog.setWindowTitle(f'{int(wavelength)} nm laser')
+        form = QtWidgets.QFormLayout(dialog)
+        lasers = QtWidgets.QComboBox()
+        lasers.addItems([label for label, _, _ in candidates])
+        # the laser in use: the first with a current or power set
+        lasers.setCurrentIndex(
+            next((i for i, (_, value, _) in enumerate(candidates) if value > 0), 0)
         )
+        lasers.setEnabled(len(candidates) > 1)
+        states = QtWidgets.QComboBox()
+        states.addItems(['OFF', 'ON', 'F1', 'F2'])
+        states.setCurrentIndex(1 if state else 0)
+        form.addRow('Laser:', lasers)
+        form.addRow('State:', states)
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
 
-        if ok and item:
-            # Apply the updated configuration
-            for panel in self.lasers:
-                if panel.Laser.Model != model:
-                    continue
-
-                if isinstance(panel, SingleMatchBox):
-                    if int(panel.wavelength) == wavelength:
-                        panel.set_param_value(MB_Params.STATE, item)
-                elif isinstance(panel, CombinerLaserWidget):
-                    for switch in panel._laserSwitches:
-                        if int(switch.wavelength) == wavelength:
-                            panel.get_param(switch.STATE).setValue(item)
+        if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+            candidates[lasers.currentIndex()][2](states.currentText())
 
     def _add_camera(self, widget: Camera_Panel, ir: bool):
         if ir:
